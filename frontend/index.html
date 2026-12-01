@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Справочник площадок Москвы</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 1100px; margin: 20px auto; padding: 0 15px; background: #f5f7fa; color: #222; }
+    h1 { margin-bottom: 20px; }
+    .card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    label { display: flex; flex-direction: column; font-size: 13px; font-weight: 600; gap: 4px; }
+    input, select, textarea { padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
+    .actions { margin-top: 15px; display: flex; gap: 10px; }
+    button { padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; background: #2563eb; color: #fff; }
+    button:hover { background: #1d4ed8; }
+    button.secondary { background: #64748b; }
+    button.danger { background: #dc2626; padding: 5px 10px; font-size: 12px; }
+    button.edit { background: #059669; padding: 5px 10px; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid #e2e8f0; }
+    th { background: #f8fafc; }
+    .error { color: #dc2626; margin-top: 10px; font-weight: 500; }
+  </style>
+</head>
+<body>
+
+  <h1>Справочник площадок (Москва)</h1>
+
+  <div class="card">
+    <h3 id="form-title">Добавить новую площадку</h3>
+    <form id="venue-form">
+      <input type="hidden" id="venue-id">
+      <div class="grid">
+        <label>Название *<input type="text" id="name" required maxlength="200"></label>
+        <label>Округ *<select id="district_code" required></select></label>
+        <label>Улица *<input type="text" id="street" required maxlength="500"></label>
+        <label>Дом *<input type="text" id="house" required maxlength="100"></label>
+        <label>Полный адрес *<input type="text" id="formatted_address" required maxlength="1000" placeholder="Москва, ул. ..."></label>
+        <label>Вместимость *<input type="number" id="capacity" required min="1"></label>
+        <label>Широта (Latitude)<input type="number" id="latitude" step="any" min="-90" max="90" placeholder="55.7558"></label>
+        <label>Долгота (Longitude)<input type="number" id="longitude" step="any" min="-180" max="180" placeholder="37.6173"></label>
+      </div>
+      <label style="margin-top: 12px;">Описание<textarea id="description" rows="2"></textarea></label>
+      <div id="form-error" class="error"></div>
+      <div class="actions">
+        <button type="submit">Сохранить</button>
+        <button type="button" class="secondary" id="cancel-btn" style="display:none;" onclick="resetForm()">Отмена</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3>Список площадок</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Название</th>
+          <th>Округ</th>
+          <th>Адрес</th>
+          <th>Вместимость</th>
+          <th>Координаты</th>
+          <th>Действия</th>
+        </tr>
+      </thead>
+      <tbody id="venues-table"></tbody>
+    </table>
+  </div>
+
+<script>
+  const districtsMap = {};
+
+  async function init() {
+    const res = await fetch('/api/v1/meta/districts');
+    const json = await res.json();
+    const select = document.getElementById('district_code');
+    json.data.forEach(d => {
+      districtsMap[d.code] = d.name;
+      const opt = document.createElement('option');
+      opt.value = d.code;
+      opt.textContent = `${d.name} (${d.code})`;
+      select.appendChild(opt);
+    });
+    loadVenues();
+  }
+
+  async function loadVenues() {
+    const res = await fetch('/api/v1/venues?page_size=100');
+    const json = await res.json();
+    const tbody = document.getElementById('venues-table');
+    tbody.innerHTML = '';
+
+    json.data.forEach(v => {
+      const coords = (v.latitude !== null && v.longitude !== null)
+        ? `${v.latitude}, ${v.longitude}`
+        : 'Не заданы';
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td><strong>${v.name}</strong><br><small style="color:#666">${v.description || ''}</small></td>
+        <td>${districtsMap[v.district_code] || v.district_code}</td>
+        <td>${v.formatted_address}</td>
+        <td>${v.capacity}</td>
+        <td>${coords}</td>
+        <td>
+          <button class="edit" onclick='editVenue(${JSON.stringify(v)})'>Изменить</button>
+          <button class="danger" onclick="deleteVenue('${v.id}')">Удалить</button>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  document.getElementById('venue-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errDiv = document.getElementById('form-error');
+    errDiv.textContent = '';
+
+    const latVal = document.getElementById('latitude').value;
+    const lonVal = document.getElementById('longitude').value;
+
+    if ((latVal && !lonVal) || (!latVal && lonVal)) {
+      errDiv.textContent = 'Необходимо указать обе координаты (широту и долготу) либо оставить оба поля пустыми.';
+      return;
+    }
+
+    const payload = {
+      name: document.getElementById('name').value.trim(),
+      city: 'Москва',
+      district_code: document.getElementById('district_code').value,
+      street: document.getElementById('street').value.trim(),
+      house: document.getElementById('house').value.trim(),
+      formatted_address: document.getElementById('formatted_address').value.trim(),
+      capacity: parseInt(document.getElementById('capacity').value, 10),
+      latitude: latVal ? parseFloat(latVal) : null,
+      longitude: lonVal ? parseFloat(lonVal) : null,
+      description: document.getElementById('description').value.trim() || null
+    };
+
+    const id = document.getElementById('venue-id').value;
+    const url = id ? `/api/v1/venues/${id}` : '/api/v1/venues';
+    const method = id ? 'PATCH' : 'POST';
+
+    const res = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (!res.ok) {
+      const err = await res.json();
+      errDiv.textContent = `Ошибка (${err.error?.code}): ${err.error?.message}`;
+      return;
+    }
+
+    resetForm();
+    loadVenues();
+  });
+
+  function editVenue(v) {
+    document.getElementById('form-title').textContent = 'Редактировать площадку';
+    document.getElementById('venue-id').value = v.id;
+    document.getElementById('name').value = v.name;
+    document.getElementById('district_code').value = v.district_code;
+    document.getElementById('street').value = v.street;
+    document.getElementById('house').value = v.house;
+    document.getElementById('formatted_address').value = v.formatted_address;
+    document.getElementById('capacity').value = v.capacity;
+    document.getElementById('latitude').value = v.latitude ?? '';
+    document.getElementById('longitude').value = v.longitude ?? '';
+    document.getElementById('description').value = v.description || '';
+    document.getElementById('cancel-btn').style.display = 'inline-block';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function resetForm() {
+    document.getElementById('form-title').textContent = 'Добавить новую площадку';
+    document.getElementById('venue-form').reset();
+    document.getElementById('venue-id').value = '';
+    document.getElementById('form-error').textContent = '';
+    document.getElementById('cancel-btn').style.display = 'none';
+  }
+
+  async function deleteVenue(id) {
+    if (!confirm('Удалить эту площадку?')) return;
+    const res = await fetch(`/api/v1/venues/${id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const err = await res.json();
+      alert(`Не удалось удалить (${err.error?.code}): ${err.error?.message}`);
+      return;
+    }
+    loadVenues();
+  }
+
+  init();
+</script>
+</body>
+</html>
